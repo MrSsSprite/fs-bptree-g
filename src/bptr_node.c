@@ -477,6 +477,7 @@ int bptr_node_erase(struct bptr *self, struct bptr_node *node,
                     bptr_node_ki_t key_idx)
 {
    int err_code; _Bool has_set_err = 0;
+
    // check underflow
    if (_node_at_min(self, node) && node->parent != 0)
       /* TODO: try redistro else merge */;
@@ -1124,6 +1125,125 @@ PAR_N_FETCH_ERR:  _set_err_code(bptr_errno);
    bptr_node_unload(self, it_n);
  }
 PIN_NODE_ERR:     _set_err_code(bptr_errno);
+   return err_code;
+}
+
+
+static inline
+int _brch_try_redistribute(struct bptr *self, struct bptr_node *node)
+{
+   int err_code; _Bool has_set_err = 0;
+   int prev_sib_err = BPTR_E_SUCCESS;
+   struct bptr_node *sib_n, *par_n;
+   bptr_node_ki_t par_sepki;
+   const bptr_node_ki_t kc_threshold = ((node->is_leaf ?
+                                         self->node_bound.leaf.low :
+                                         self->node_bound.brch.low) + 1) * 2;
+
+   par_n = bptr_node_fetch(self, node->parent);
+   if (par_n == NULL) goto PAR_N_FETCH_ERR;
+   if (_brch_val_search(self, par_n, node->node_idx, &par_sepki) == 0)
+      goto NODE_NF_IN_PAR_ERR;
+   par_sepki--;
+
+   if (par_sepki != 0)
+    {
+      bptr_node_ki_t nkc,     ///< New keys Count of node
+                     kc_sum, it_st;
+
+      // fetch sib_n and ensure it's possible to redistribute
+      sib_n = bptr_node_fetch(self, node->prev);
+      if (sib_n == NULL)
+       { prev_sib_err = bptr_errno; goto PREV_FETCH_FAILURE; }
+      kc_sum = node->key_count + sib_n->key_count;
+      if (kc_sum < kc_threshold) goto PREV_SIZE_FAILURE;
+
+      nkc = kc_sum / 2;
+      it_st = nkc - node->key_count;
+      sib_n->key_count = kc_sum - nkc;
+
+      // reserve space for insert
+      memmove(node->keys + it_st * self->key_size, node->keys,
+              node->key_count * self->key_size);
+      memmove(node->vals + it_st * self->value_size, node->vals,
+              (node->key_count + 1) * self->value_size);
+      node->key_count = nkc;
+      // take vals from sib_n; do NOT reorder as it_st changes in next statement
+      memcpy(node->vals,
+             sib_n->vals + (sib_n->key_count + 1) * self->value_size,
+             it_st * self->value_size);
+      // take parent separator key
+      memcpy(node->keys + --it_st * self->key_size,
+             par_n->keys + par_sepki * self->key_size,
+             self->key_size);
+      // take keys from sib_n
+      memcpy(node->keys, sib_n->keys + (sib_n->key_count + 1) * self->key_size,
+             it_st * self->key_size);
+      // get parent separator key from sib_n
+      memcpy(par_n->keys + par_sepki * self->key_size,
+             sib_n->keys + sib_n->key_count * self->key_size, self->key_size);
+
+      bptr_node_unload(self, sib_n);
+      goto SUCCESS_ZONE;
+      /*---------------------------- Failure Zone ----------------------------*/
+PREV_SIZE_FAILURE:
+      bptr_node_unload(self, sib_n);
+PREV_FETCH_FAILURE:;
+    }
+
+   if (par_sepki + 1 < par_n->key_count)  // has right sibling
+    {
+      bptr_node_ki_t sib_nkc,   ///< New keys Count of sib_n
+                     bor_sz,  ///< # of kvs borrowed from sib_n
+                     kc_sum;
+
+      // fetch sib_n and ensure it's possible to redistribute
+      sib_n = bptr_node_fetch(self, node->next);
+      if (sib_n == NULL)
+       { prev_sib_err = bptr_errno; goto PREV_FETCH_FAILURE; }
+      kc_sum = node->key_count + sib_n->key_count;
+      if (kc_sum < kc_threshold) goto PREV_SIZE_FAILURE;
+
+      sib_nkc = kc_sum / 2;
+      bor_sz = sib_n->key_count - sib_nkc;
+
+      // borrow vals from sib_n
+      memcpy(node->vals + (node->key_count + 1) * self->value_size,
+             sib_n->vals, bor_sz * self->value_size);
+      // take separator key from par_n
+      memcpy(node->keys + node->key_count++ * self->key_size,
+             par_n->keys + par_sepki * self->key_size,
+             self->key_size);
+      // borrow keys from sib_n
+      memcpy(node->keys + node->key_count * self->key_size,
+             sib_n->keys, bor_sz - 1);
+      // rotate key to parent
+      memcpy(par_n->keys + par_sepki * self->key_size,
+             sib_n->keys + (bor_sz - 1) * self->key_size,
+             self->key_size);
+      // fill front of sib_n->{key,val}s
+      memcpy(sib_n->keys, sib_n->keys + bor_sz * self->key_size,
+             sib_nkc * self->key_size);
+      memcpy(sib_n->vals, sib_n->vals + bor_sz * self->value_size,
+             (sib_nkc + 1) * self->value_size);
+      // update stats
+      node->key_count = kc_sum - sib_nkc;
+      sib_n->key_count = sib_nkc;
+
+      bptr_node_unload(self, sib_n);
+      goto SUCCESS_ZONE;
+    }
+
+   return BPTR_E_DECLINED;
+   /*----------------------------- Success Zone ------------------------------*/
+SUCCESS_ZONE:
+   bptr_node_unload(self, par_n);
+   return 0;
+   /*-------------------------- Error Handling Zone --------------------------*/
+NODE_NF_IN_PAR_ERR:  _set_err_code(BPTR_E_ITRNL_STATE);
+   bptr_node_unload(self, par_n);
+PAR_N_FETCH_ERR:     _set_err_code(bptr_errno);
+
    return err_code;
 }
 /*-------------------------- Private Functions END ---------------------------*/
