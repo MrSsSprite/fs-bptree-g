@@ -77,10 +77,6 @@ void bptr_node_marshal(struct bptr *self, struct bptr_node *node);
  * @param[in,out] self  bptr obj.
  * @param[out]    node  node obj. to hold the deserialized data
  *
- * @warning    This function allocates memory for node->keys and node->vals;
- *             thence, these two members should not have exclusive ownership
- *             on anything before a call to this function as their value will
- *             be overwritten.
  * @node       Serialization should be a more accurate name, but marshal is
  *             adopted as it's shorter.
  */
