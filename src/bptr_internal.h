@@ -70,13 +70,9 @@ struct bptr
    bptr_node_t root_idx;
    uint_fast32_t node_size;
    /* boundry value that just EXCEED the max/min */
-   struct
-    {
-      struct _bptr_node_boundry
-       { uint_fast32_t low, up; }
-      leaf, brch;
-    }
-   node_bound;
+   struct _bptr_node_boundry
+    { uint_fast32_t low, up; size_t vals_off; }
+   node_md[2]; ///< node metadata, node_md[0]: brch, node_md[1]: leaf
 
    /* データ型 */
    uint_fast16_t key_size;

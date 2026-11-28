@@ -15,23 +15,6 @@
 
 
 /*------------------------------ Private Macros ------------------------------*/
-#define _bptr_bound_set(self) do \
-{  /* t >= (rem_sz / kv_sz + 1) / 2 */ \
-   uint_fast32_t rem_sz = (self)->node_size - BPTR_NODE_METADATA_BYTE; \
-   (self)->node_bound.brch.up = \
-      (rem_sz - BPTR_PTR_SIZE) / ((self)->key_size + BPTR_PTR_SIZE) + 1; \
-   if ((self)->node_bound.brch.up < 3) \
-    { bptr_errno = -1; goto INVALID_FANOUT_ERR; } \
-   (self)->node_bound.brch.low = CEIL_DIV((self)->node_bound.brch.up, 2) - 2; \
-   /* should be B/(K + V) + 1; +1 is detained so that B/(K+V) can be used for \
-    * temporary storage. \
-    */ \
-   (self)->node_bound.leaf.up = rem_sz / ((self)->key_size + (self)->value_size); \
-   if ((self)->node_bound.leaf.up < 1) \
-    { bptr_errno = -1; goto INVALID_FANOUT_ERR; } \
-   (self)->node_bound.leaf.low = CEIL_DIV((self)->node_bound.leaf.up, 2) - 1; \
-   (self)->node_bound.leaf.up += 1; \
-} while (0)
 /*---------------------------- Private Macros END ----------------------------*/
 
 
@@ -74,7 +57,7 @@ struct bptr *bptr_init
    self->node_size = node_size;
    self->key_size = key_size;
    self->value_size = value_size;
-   _bptr_bound_set(self);  // goto INVALID_FANOUT_ERR on error
+   if (_bptr_node_md_set(self)) goto NODE_MD_SET_ERR;
    self->record_cnt = 0;
    self->node_cnt = 0;
    self->height = 0;
@@ -95,7 +78,7 @@ FOPEN_ERR:           _set_errno(BPTR_E_FACCESS);
    //TODO: deinit Error handle
    bptr_cache_deinit(self);
 CACHE_INIT_ERR:      _set_errno(err_code);
-INVALID_FANOUT_ERR:  _set_errno(BPTR_E_FN_INPUT);
+NODE_MD_SET_ERR:     _set_errno(BPTR_E_FN_INPUT);
    free(self);
 BPTR_MALLOC_ERR:     _set_errno(BPTR_E_OOM);
 INVALID_SIZE_ERR:    _set_errno(BPTR_E_FN_INPUT);
@@ -118,7 +101,7 @@ struct bptr *bptr_load(const char *filename, uint64_t cache_capacity,
    if (self == NULL) goto BPTR_MALLOC_ERR;
 
    if (bptr_io_fload(self, filename)) goto FLOAD_ERR;
-   _bptr_bound_set(self);
+   _bptr_node_md_set(self);
    self->compare = compare;
 
    if ((err_code = bptr_cache_init(self, cache_capacity))) goto CACHE_INIT_ERR;

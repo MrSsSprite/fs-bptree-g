@@ -5,22 +5,32 @@
 /*----------------------------- Public Includes ------------------------------*/
 #include "../bptree.h"
 #include "bptr_internal.h"
+#include <stddef.h>
+#include "bptr_utils.h"
 /*--------------------------- Public Includes END ----------------------------*/
 
 
 /*------------------------------ Public Defines ------------------------------*/
 #define BPTR_NODE_FLAG_VALID     (0x0001u)      // 0：削除済み／空き、1：有効
-#define BPTR_NODE_FLAG_LEAF      (0x0002u)      // 0：内部ノード、1：リーフノード
 /*---------------------------- Public Defines END ----------------------------*/
 
 
 /*------------------------------ Public Macros -------------------------------*/
+#define bptr_node_vals(self, node) \
+   ((char*)(node) + (self)->node_md[*(uint16_t*)(node) == 0].vals_off)
+#define bptr_leaf_vali(self, node, i) \
+   ((char*)(node) + (self)->node_md[1].vals_off \
+    + (size_t)(i) * (self)->value_size)
+#define bptr_brch_vali(self, node, T) \
+   ((T*)((char*)(node) + (self)->node_md[0].vals_off))
+
 #define _node_brch_vals_get(self, node, idx) \
-   ((self)->is_lite ? *((BPTR_LITE_PTR_TYPE*)(node)->vals + (idx)) : \
-                      *((BPTR_NORM_PTR_TYPE*)(node)->vals + (idx)))
+   ((self)->is_lite \
+       ? bptr_brch_vali((self), (node), BPTR_LITE_PTR_TYPE)[(idx)] \
+       : bptr_brch_vali((self), (node), BPTR_NORM_PTR_TYPE)[(idx)])
 
 #define _node_val_cnt(node) \
-   ((node)->is_leaf ? (node)->key_count : (node)->key_count + 1)
+   ((node)->level == 0 ? (node)->key_count : (node)->key_count + 1)
 /*---------------------------- Public Macros END -----------------------------*/
 
 
@@ -31,13 +41,13 @@
 /*------------------------------ Public Structs ------------------------------*/
 struct bptr_node
 {
-   _Bool is_dirty, is_leaf;
+   uint16_t level;
+   uint16_t flags;
+   _Bool is_dirty;
    bptr_node_t node_idx;   // node index in block size; 0 if not yet in file
-   uint16_t flags, level;
    uint32_t key_count, checksum;
    bptr_node_t parent, prev, next;
-   void *vals;
-   char keys[];
+   _Alignas(max_align_t) char keys[];
 };
 /*---------------------------- Public Structs END ----------------------------*/
 
@@ -139,8 +149,8 @@ _Bool bptr_node_key_search(struct bptr *self, struct bptr_node *node,
  * @param[in]     idx   insertion index (0-based), typically obtained from
  *                      @c _node_key_search .  Must be in the range
  *                      @c [0, node->key_count] .
- * @param[in]     key   pointer to the key to copy into @c node->keys .
- * @param[in]     value pointer to the value to copy into @c node->vals .
+ * @param[in]     key   pointer to the key to copy into @c node .
+ * @param[in]     value pointer to the value to copy into @c node .
  *
  * @return  error code
  * @retval  0           success; the key–value pair was inserted (possibly
@@ -187,6 +197,40 @@ int bptr_node_insert
  *           inconsistent state.
  */
 int bptr_node_root_drop(struct bptr *self, struct bptr_node *node);
+
+
+static inline
+int _bptr_node_md_set(struct bptr *self)
+{
+   size_t keys_end, alignment;
+
+   /* t >= (rem_sz / kv_sz + 1) / 2 */
+   uint_fast32_t rem_sz = self->node_size - BPTR_NODE_METADATA_BYTE;
+   self->node_md[0].up =
+      (rem_sz - BPTR_PTR_SIZE) / (self->key_size + BPTR_PTR_SIZE) + 1;
+   if (self->node_md[0].up < 3) return BPTR_E_FN_INPUT;
+   self->node_md[0].low = CEIL_DIV(self->node_md[0].up, 2) - 2;
+
+   keys_end = offsetof(struct bptr_node, keys)
+              + ((size_t)(self->node_md[0].up - 1) * self->key_size);
+   alignment = self->is_lite ? _Alignof(BPTR_LITE_PTR_TYPE)
+                             : _Alignof(BPTR_NORM_PTR_TYPE);
+   self->node_md[0].vals_off = (keys_end + (alignment - 1)) & ~(alignment - 1);
+   /* should be B/(K + V) + 1; +1 is detained so that B/(K+V) can be used for
+    * temporary storage.
+    */
+   self->node_md[1].up = rem_sz / (self->key_size + self->value_size);
+   if (self->node_md[1].up < 1) return BPTR_E_FN_INPUT;
+   self->node_md[1].low = CEIL_DIV(self->node_md[1].up, 2) - 1;
+   self->node_md[1].up += 1;
+
+   keys_end = offsetof(struct bptr_node, keys)
+              + ((size_t)(self->node_md[1].up - 1) * self->key_size);
+   alignment = _Alignof(max_align_t);
+   self->node_md[1].vals_off = (keys_end + (alignment - 1)) & ~(alignment - 1);
+
+   return 0;
+}
 /*--------------------------- Public Functions END ---------------------------*/
 
 
