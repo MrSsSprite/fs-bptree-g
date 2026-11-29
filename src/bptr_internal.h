@@ -70,7 +70,7 @@ struct bptr
    bptr_node_t root_idx;
    uint_fast32_t node_size;
    /* boundry value that just EXCEED the max/min */
-   struct _bptr_node_boundry
+   struct _node_metadata
     { uint_fast32_t low, up; size_t vals_off; }
    node_md[2]; ///< node metadata, node_md[0]: brch, node_md[1]: leaf
 
