@@ -11,8 +11,7 @@
  * @brief   Initialize cache and put it into @p self
  *
  * @param[in,out] self  bptr struct that will hold the initialized @c cache.
- *                      Also, this function reads @c node_bound from this
- *                      struct.
+ *                      Also, this function reads @c node_md from this struct.
  * @param[in]     pool_cap cache pool capacity in # of nodes.
  *
  * @return  error code
@@ -21,7 +20,7 @@
  * @retval  BPTR_E_GT_MAXSIZE @p pool_cap too large
  * @retval  BPTR_E_FN_INPUT   Invalid @p pool_cap
  *
- * @note @p self->node_bound should be set before calling this function.
+ * @note @p self->node_md should be set before calling this function.
  */
 int bptr_cache_init(struct bptr *self, uint64_t pool_cap);
 int bptr_cache_deinit(struct bptr *self);
