@@ -13,7 +13,6 @@ However, in an **invalid node**, ***only the valid-bit*** (LSB, i.e.,
 | Offset | Field | Description |
 | ------ | ----- | ----------- |
 | 0      | valid | 0: unoccupied; 1: valid node |
-| 1      | leaf  | 0: internal node, 1: leaf node |
 
 ## Invalid Node (Vacant in free list)
 | Offset | Type | Field     | Description |

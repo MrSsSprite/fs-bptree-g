@@ -136,7 +136,7 @@ _Bool bptr_node_key_search(struct bptr *self, struct bptr_node *node,
  *
  * Inserts @p key and @p value into @p node at position @p idx , shifting
  * existing entries rightward to make room.  If @p node is already at maximum
- * capacity (@c node->key_count equals @c leaf.up - 1 ), the insertion is
+ * capacity (@c node->key_count equals `node_md[1].up - 1` ), the insertion is
  * delegated to @c bptr_node_split , which splits the node and may cascade
  * upward.
  *
@@ -163,7 +163,7 @@ _Bool bptr_node_key_search(struct bptr *self, struct bptr_node *node,
  * @warning  This function is designed for leaf nodes.  Calling it on an
  *           internal (branch) node with a full key count causes the split
  *           path to misbehave because the capacity check compares against
- *           @c leaf.up rather than @c brch.up .
+ *           @c node_md[1].up rather than @c node_md[0].up .
  * @warning  It is the caller's responsibility to ensure @p idx is valid
  *           (0 ≤ @p idx ≤ @c node->key_count ) and that @p key does not
  *           already exist in @p node .  Neither condition is checked

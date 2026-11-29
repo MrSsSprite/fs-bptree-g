@@ -72,12 +72,12 @@
 static inline
 void bptr_node_marshal(struct bptr *self, struct bptr_node *node);
 /**
- * @brief   Serialize node data from self->fbuf to node struct.
+ * @brief   Deserialize node data from self->fbuf to node struct.
  *
  * @param[in,out] self  bptr obj.
  * @param[out]    node  node obj. to hold the deserialized data
  *
- * @node       Serialization should be a more accurate name, but marshal is
+ * @node       Deserialization should be a more accurate name, but unmarshal is
  *             adopted as it's shorter.
  */
 static inline
@@ -236,7 +236,7 @@ int _node_drop(struct bptr *self, struct bptr_node *node);
  * the leftmost child.
  *
  * **Leaf-split specifics.**
- * The new node receives @c leaf.up / 2 keys (the higher half), while the
+ * The new node receives @c node_md[1].up / 2 keys (the higher half), while the
  * original node keeps the lower half.  After the data are moved, the first
  * key of the new node is used as the separator and is promoted into the
  * parent together with the new node's pointer.  @c self->record_cnt is
@@ -273,7 +273,7 @@ int _node_drop(struct bptr *self, struct bptr_node *node);
  *               where applicable.
  *
  * @pre  @p node must be at maximum capacity (@c node->key_count equals
- *       the applicable @c node_bound up bound minus one).  Calling this
+ *       the applicable @c node_md up bound minus one).  Calling this
  *       function on a non-full node sets @c bptr_errno to
  *       @c BPTR_E_FN_INPUT and returns 0.
  * @pre  @p key must not already exist in @p node ; a duplicate key causes

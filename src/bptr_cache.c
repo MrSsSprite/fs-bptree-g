@@ -60,7 +60,6 @@ struct bptr_cache
    uint64_t pool_sz;          // # of node cached in pool
    uint64_t pool_cap;         // Pool Capacity
    uint64_t pool_free;        // pool[] index; points to first free block
-   // pool entry size with buffer and alignment applied
    uint64_t node_stride;      ///< size of one node with trailing padding
    // head points to non-INACTIVE (but valid) node if empty
    uint64_t evict_head, evict_tail;
