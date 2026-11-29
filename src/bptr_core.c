@@ -214,7 +214,7 @@ struct bptr_find_res bptr_find_node(struct bptr *self, const void *key)
 
       is_found = bptr_node_key_search(self, node, key, &srch_res);
 
-      if (node->is_leaf)   // base case: leaf node
+      if (node->level == 0)   // base case: leaf node
          return (struct bptr_find_res){ is_found, node, srch_res };
 
       // setup for next iteration
