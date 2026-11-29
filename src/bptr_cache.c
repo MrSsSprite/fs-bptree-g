@@ -9,29 +9,11 @@
 
 
 /*------------------------------ Private Macros ------------------------------*/
-#define CACHE_ENTRY_OF(node_p) \
-   ((struct cache_pool_entry*) \
-    ((char*)(node_p) - offsetof(struct cache_pool_entry, node)))
+#define CACHE_NODEI(cache, i) \
+   ((struct bptr_node *)((char*)(cache)->nodes + (i) * (cache)->node_stride))
 
-#define GET_POOL_EN(cache, idx) ((struct cache_pool_entry*) \
-   ((char*)(cache)->pool + (idx) * (cache)->pool_en_sz))
-
-#define POOL_EN_ED(cache) ((struct cache_pool_entry*) \
-   ((char*)(cache)->pool + (cache)->pool_cap * (cache)->pool_en_sz))
-
-#define POOL_EN_INCR(cache, iter) \
-   ((struct cache_pool_entry*)((char*)(iter) + (cache)->pool_en_sz))
-
-#define POOL_EN_DECR(cache, iter) \
-   ((struct cache_pool_entry*)((char*)(iter) - (cache)->pool_en_sz))
-
-#define POOL_EN_LEAP(cache, iter, step) \
-   ((struct cache_pool_entry*)((char*)(iter) + (step) * (cache)->pool_en_sz))
-
-#define POOL_EN_DIFF(cache, lhs, rhs) \
-   (((char*)(lhs) - (char*)(rhs)) / (cache)->pool_en_sz)
-
-#define POOL_EN_IDX(cache, iter) POOL_EN_DIFF(cache, iter, (cache)->pool)
+#define CACHE_NODEI_OF(cache, node_p) \
+   (((char*)(node_p) - (char*)(cache)->nodes) / (cache)->node_stride)
 /*---------------------------- Private Macros END ----------------------------*/
 
 
@@ -66,20 +48,20 @@ struct cache_pool_entry
    // evict_next points to next free block if EMPTY;
    // or, self if every subsequent entry is free, pool_cap if being the last
    uint64_t evict_prev, evict_next;
-   struct bptr_node node;
 };
 
 struct bptr_cache
 {
    struct cache_ht_entry *ht;
-   uint64_t ht_cap;         // Hash table capacity, power of 2
-   uint_fast8_t hash_shift; // bit shift of hash table capacity
    struct cache_pool_entry *pool;
-   uint64_t pool_sz;        // # of node cached in pool
-   uint64_t pool_cap;       // Pool Capacity
-   uint64_t pool_free;      // pool[] index; points to first free block
+   struct bptr_node *nodes;
+   uint64_t ht_cap;           // Hash table capacity, power of 2
+   uint_fast8_t hash_shift;   // bit shift of hash table capacity
+   uint64_t pool_sz;          // # of node cached in pool
+   uint64_t pool_cap;         // Pool Capacity
+   uint64_t pool_free;        // pool[] index; points to first free block
    // pool entry size with buffer and alignment applied
-   uint64_t pool_en_sz;
+   uint64_t node_stride;      ///< size of one node with trailing padding
    // head points to non-INACTIVE (but valid) node if empty
    uint64_t evict_head, evict_tail;
 };
@@ -121,18 +103,18 @@ int bptr_cache_init(struct bptr *self, uint64_t pool_cap)
    cache->hash_shift = ds_clz(cache->ht_cap) + 1;
 
    {
-      uint64_t leaf_storage =
-         (uint64_t)(self->node_bound.leaf.up - 1) * self->key_size +
-         (uint64_t)(self->node_bound.leaf.up - 1) * self->value_size;
-      uint64_t brch_storage =
-         (uint64_t)(self->node_bound.brch.up - 1) * self->key_size +
-         (uint64_t)self->node_bound.brch.up * BPTR_PTR_SIZE;
+      uint64_t brch_storage = self->node_md[0].vals_off
+                              + self->node_md[0].up * BPTR_PTR_SIZE;
+      uint64_t leaf_storage = self->node_md[1].vals_off
+         + (uint64_t)(self->node_md[1].up - 1) * self->value_size;
       node_buf_sz = (leaf_storage > brch_storage ? leaf_storage : brch_storage);
-      node_buf_sz = (node_buf_sz + 7) & ~7;
+      node_buf_sz =
+         _bptr_util_bfsz_rdup(node_buf_sz, _Alignof(struct bptr_node));
+      // safeguard in case of extra trailing padding and small page size
+      if (node_buf_sz < sizeof(struct bptr_node))
+         node_buf_sz = sizeof(struct bptr_node);
    }
-   cache->pool_en_sz = sizeof(struct cache_pool_entry) + node_buf_sz;
-   pool_sz = cache->pool_en_sz * cache->pool_cap;
-   cache->pool = calloc(cache->pool_cap, cache->pool_en_sz);
+   cache->pool = calloc(cache->pool_cap, sizeof(struct cache_pool_entry));
    if (cache->pool == NULL) goto POOL_MALLOC_ERR;
    cache->ht = calloc(cache->ht_cap, sizeof(struct cache_ht_entry));
    if (cache->ht == NULL) goto HT_MALLOC_ERR;
@@ -169,13 +151,11 @@ int bptr_cache_deinit(struct bptr *self)
 
    if (cache == NULL) return BPTR_E_ITRNL_STATE;
 
-   for (struct cache_pool_entry *pool_en = cache->pool,
-                                *pool_ed = POOL_EN_ED(cache);
-        pool_en < pool_ed; pool_en = POOL_EN_INCR(cache, pool_en))
+   for (size_t i = 0; i < cache->pool_cap; i++)
     {
-      if (pool_en->refcnt == 0 || !pool_en->node.is_dirty)
+      if (cache->pool[i].refcnt == 0 || !CACHE_NODEI(cache, i)->is_dirty)
          continue;
-      if (bptr_node_flush(self, &pool_en->node))
+      if (bptr_node_flush(self, CACHE_NODEI(cache, i)))
          return BPTR_E_FACCESS;
     }
 
@@ -194,6 +174,7 @@ struct bptr_node *bptr_node_fetch(struct bptr *self, bptr_node_t node_idx)
    _Bool has_set_err = 0;
    struct bptr_cache *cache = self->cache;
    struct cache_pool_entry *pool_en;
+   struct bptr_node *node;
    uint64_t pool_idx;
    int fn_err;
 
@@ -204,11 +185,11 @@ struct bptr_node *bptr_node_fetch(struct bptr *self, bptr_node_t node_idx)
       if (ht_en)  // cache HIT
        {
          pool_idx = ht_en->pool_idx;
-         pool_en = GET_POOL_EN(cache, pool_idx);
+         pool_en = cache->pool + pool_idx;
          if (pool_en->refcnt == 1)
             evict_remove(cache, pool_idx);
          pool_en->refcnt++;
-         return &pool_en->node;
+         return CACHE_NODEI(cache, pool_idx);
        }
    }
 
@@ -216,32 +197,32 @@ struct bptr_node *bptr_node_fetch(struct bptr *self, bptr_node_t node_idx)
    pool_idx = pool_free_pop(cache);
    if (pool_idx == cache->pool_cap)  // No Free Slot
     {
-      struct cache_pool_entry *victim_en;
-
       // Get thru Eviction
       pool_idx = evict_pop(cache);
       if (bptr_errno) goto EVICT_ERR;
 
-      victim_en = GET_POOL_EN(cache, pool_idx);
-      if (victim_en->node.is_dirty)
-       {
-         if (bptr_node_flush(self, &victim_en->node))
+      pool_en = cache->pool + pool_idx;
+      node = CACHE_NODEI(cache, pool_idx);
+      if (node->is_dirty && bptr_node_flush(self, node))
           { goto NODE_FLUSH_ERR; }
-       }
 
-      ht_delete(cache, victim_en->node.node_idx);
-      victim_en->refcnt = 0;
+      ht_delete(cache, node->node_idx);
+      pool_en->refcnt = 0;
+    }
+   else
+    {
+      node = CACHE_NODEI(cache, pool_idx);
+      pool_en = cache->pool + pool_idx;
     }
 
-   pool_en = GET_POOL_EN(cache, pool_idx);
-   fn_err = bptr_node_load(self, node_idx, &pool_en->node);
+   fn_err = bptr_node_load(self, node_idx, node);
    if (fn_err) goto NODE_LOAD_ERR;
 
    pool_en->refcnt = 2;
 
    ht_insert(cache, node_idx, pool_idx);
 
-   return &pool_en->node;
+   return node;
 
    /*-------------------------- Error Handling Area --------------------------*/
 
@@ -257,39 +238,39 @@ EVICT_ERR:      _set_errno(BPTR_E_CACHE_FULL);
 }
 
 
-// This function does not update ht as node_idx is not known yet.
 struct bptr_node *bptr_cache_alloc(struct bptr *self, bptr_node_t node_idx)
 {
    _Bool has_set_err = 0;
    struct bptr_cache *cache = self->cache;
    struct cache_pool_entry *pool_en;
+   struct bptr_node *node;
    uint64_t pool_idx;
    int fn_err;
 
    pool_idx = pool_free_pop(cache);
    if (pool_idx == cache->pool_cap)  // No Free Slot
     {
-      struct cache_pool_entry *victim_en;
-
       // Get thru Eviction
       pool_idx = evict_pop(cache);
       if (bptr_errno) goto EVICT_ERR;
 
-      victim_en = GET_POOL_EN(cache, pool_idx);
-      if (victim_en->node.is_dirty)
-       {
-         if (bptr_node_flush(self, &victim_en->node))
+      pool_en = cache->pool + pool_idx;
+      node = CACHE_NODEI(cache, pool_idx);
+      if (node->is_dirty && bptr_node_flush(self, node))
           { goto NODE_FLUSH_ERR; }
-       }
 
-      ht_delete(cache, victim_en->node.node_idx);
-      victim_en->refcnt = 0;
+      ht_delete(cache, node->node_idx);
+      pool_en->refcnt = 0;
+    }
+   else
+    {
+      pool_en = cache->pool + pool_idx;
+      node = CACHE_NODEI(cache, pool_idx);
     }
 
-   pool_en = GET_POOL_EN(cache, pool_idx);
    pool_en->refcnt = 2;
    ht_insert(cache, node_idx, pool_idx);
-   return &pool_en->node;
+   return node;
 
    /*-------------------------- Error Handling Area --------------------------*/
 
@@ -307,20 +288,20 @@ EVICT_ERR:      _set_errno(BPTR_E_CACHE_FULL);
 void bptr_cache_release(struct bptr *self, struct bptr_node *node)
 {
    struct bptr_cache *cache = self->cache;
-   struct cache_pool_entry *pool_en = CACHE_ENTRY_OF(node);
+   size_t pool_idx = CACHE_NODEI_OF(cache, node);
 
-   if (--pool_en->refcnt == 1)
-      evict_push(cache, POOL_EN_IDX(cache, pool_en));
+   if (--cache->pool[pool_idx].refcnt == 1)
+      evict_push(cache, pool_idx);
 }
 
 
 void bptr_cache_reclaim(struct bptr *self, struct bptr_node *node)
 {
    struct bptr_cache *cache = self->cache;
-   struct cache_pool_entry *pool_en = CACHE_ENTRY_OF(node);
+   size_t pool_idx = CACHE_NODEI_OF(cache, node);
 
-   pool_en->refcnt = 0;
-   pool_free_push(cache, POOL_EN_IDX(cache, pool_en));
+   cache->pool[pool_idx].refcnt = 0;
+   pool_free_push(cache, pool_idx);
 }
 /*--------------------------- Public Functions END ---------------------------*/
 
@@ -412,17 +393,17 @@ static void ht_delete(struct bptr_cache *cache, bptr_node_t node_idx)
 
 static void evict_push(struct bptr_cache *cache, uint64_t pool_idx)
 {
-   struct cache_pool_entry *pool_en = GET_POOL_EN(cache, pool_idx);
+   struct cache_pool_entry *pool_en = cache->pool + pool_idx;
 
    pool_en->evict_next = pool_idx;  // new entry is new tail (self-sentinel)
-   if (GET_POOL_EN(cache, cache->evict_head)->refcnt != 1) // queue empty?
+   if (cache->pool[cache->evict_head].refcnt != 1) // queue empty?
     {
       pool_en->evict_prev = cache->evict_head = cache->evict_tail = pool_idx;
       return;
     }
    pool_en->evict_prev = cache->evict_tail;  // link backward to old tail
    // link old tail to new tail
-   GET_POOL_EN(cache, cache->evict_tail)->evict_next = pool_idx;
+   cache->pool[cache->evict_tail].evict_next = pool_idx;
    cache->evict_tail = pool_idx;             // update global tail
 }
 
@@ -431,20 +412,20 @@ static void evict_push(struct bptr_cache *cache, uint64_t pool_idx)
 // undefined behavior after removing last element from eviction list
 static void evict_remove(struct bptr_cache *cache, uint64_t pool_idx)
 {
-   struct cache_pool_entry *pool_en = GET_POOL_EN(cache, pool_idx);
+   struct cache_pool_entry *pool_en = cache->pool + pool_idx;
    _Bool is_head = pool_en->evict_prev == pool_idx,
          is_tail = pool_en->evict_next == pool_idx;
 
    if (is_head)
       cache->evict_head = pool_en->evict_next;
    else
-      GET_POOL_EN(cache, pool_en->evict_prev)->evict_next =
+      cache->pool[pool_en->evict_prev].evict_next =
          is_tail ? pool_en->evict_prev : pool_en->evict_next;
 
    if (is_tail)
       cache->evict_tail = pool_en->evict_prev;
    else
-      GET_POOL_EN(cache, pool_en->evict_next)->evict_prev =
+      cache->pool[pool_en->evict_next].evict_prev =
          is_head ? pool_en->evict_next : pool_en->evict_prev;
 }
 
@@ -458,7 +439,7 @@ static uint64_t evict_pop(struct bptr_cache *cache)
 
    bptr_errno = 0;
 
-   if (GET_POOL_EN(cache, ret)->refcnt != 1)
+   if (cache->pool[ret].refcnt != 1)
     { bptr_errno = BPTR_E_NOT_FOUND; return 0; }
 
    evict_remove(cache, ret);
@@ -470,7 +451,7 @@ static uint64_t evict_pop(struct bptr_cache *cache)
 static uint64_t pool_free_pop(struct bptr_cache *cache)
 {
    uint64_t pool_idx = cache->pool_free;
-   struct cache_pool_entry *pool_en = GET_POOL_EN(cache, pool_idx);
+   struct cache_pool_entry *pool_en = cache->pool + pool_idx;
 
    if (cache->pool_sz++ >= cache->pool_cap)
     {
@@ -482,7 +463,7 @@ static uint64_t pool_free_pop(struct bptr_cache *cache)
    if (pool_en->evict_next == pool_idx) // Trailing free block
     {
       if (pool_idx + 1 < cache->pool_cap)
-         POOL_EN_INCR(cache, pool_en)->evict_next = pool_idx + 1;
+         (pool_en + 1)->evict_next = pool_idx + 1;
       cache->pool_free++;
     }
    else
@@ -495,7 +476,7 @@ static uint64_t pool_free_pop(struct bptr_cache *cache)
 // This function decrements cache->pool_sz on success
 static void pool_free_push(struct bptr_cache *cache, uint64_t pool_idx)
 {
-   GET_POOL_EN(cache, pool_idx)->evict_next = cache->pool_free;
+   cache->pool[pool_idx].evict_next = cache->pool_free;
    cache->pool_free = pool_idx;
    cache->pool_sz--;
 }
