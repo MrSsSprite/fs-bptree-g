@@ -72,7 +72,6 @@ int bptr_cache_init(struct bptr *self, uint64_t pool_cap)
 {
    _Bool has_set_err = 0;
    struct bptr_cache *cache;
-   uint64_t node_buf_sz;
    size_t pool_sz;
 
    // Necessary. the result of clz is undefined if input is 0.
@@ -103,20 +102,24 @@ int bptr_cache_init(struct bptr *self, uint64_t pool_cap)
 
    {
       uint64_t brch_storage = self->node_md[0].vals_off
-                              + self->node_md[0].up * BPTR_PTR_SIZE;
+                              + (uint64_t)self->node_md[0].up * BPTR_PTR_SIZE;
       uint64_t leaf_storage = self->node_md[1].vals_off
          + (uint64_t)(self->node_md[1].up - 1) * self->value_size;
-      node_buf_sz = (leaf_storage > brch_storage ? leaf_storage : brch_storage);
-      node_buf_sz =
-         _bptr_util_bfsz_rdup(node_buf_sz, _Alignof(struct bptr_node));
+      cache->node_stride =
+         (leaf_storage > brch_storage ? leaf_storage : brch_storage);
+      cache->node_stride =
+         _bptr_util_bfsz_rdup(cache->node_stride, _Alignof(struct bptr_node));
       // safeguard in case of extra trailing padding and small page size
-      if (node_buf_sz < sizeof(struct bptr_node))
-         node_buf_sz = sizeof(struct bptr_node);
+      if (cache->node_stride < sizeof(struct bptr_node))
+         cache->node_stride = sizeof(struct bptr_node);
    }
+   if (cache->pool_cap > SIZE_MAX / cache->node_stride) goto SIZE_TOO_LARGE_ERR;
    cache->pool = calloc(cache->pool_cap, sizeof(struct cache_pool_entry));
    if (cache->pool == NULL) goto POOL_MALLOC_ERR;
    cache->ht = calloc(cache->ht_cap, sizeof(struct cache_ht_entry));
    if (cache->ht == NULL) goto HT_MALLOC_ERR;
+   cache->nodes = malloc(cache->pool_cap * cache->node_stride);
+   if (cache->nodes == NULL) goto NODES_MALLOC_ERR;
    // Both pool and ht are 0 initialized.
    // cache->ht[i].node_idx == 0 : Empty
    // GET_POOL_EN(cache, i)->refcnt == 0 : EMPTY
@@ -131,7 +134,7 @@ int bptr_cache_init(struct bptr *self, uint64_t pool_cap)
    /*========================== Error Handling Zone ==========================*/
    int err_code;
 
-__LAST_ERR__:
+NODES_MALLOC_ERR:     _set_err_code(BPTR_E_OOM);
    free(cache->ht);
 HT_MALLOC_ERR:        _set_err_code(BPTR_E_OOM);
    free(cache->pool);
@@ -160,6 +163,7 @@ int bptr_cache_deinit(struct bptr *self)
 
    free(cache->ht);
    free(cache->pool);
+   free(cache->nodes);
    free(cache);
 
    self->cache = NULL;
