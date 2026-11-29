@@ -787,8 +787,8 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
          // nvc = new_key_cnt + 1 = (up - old_key_cnt - 1) + 1 = up - okc
          // => okc = up - nvc
          // cp okc, nvc
-         memcpy(bptr_brch_vali(self, new_n, void),
-                bptr_brch_vali(self, node, char)
+         memcpy(bptr_brch_vals(self, new_n, void),
+                bptr_brch_vals(self, node, char)
                    + BPTR_PTR_SIZE * node->key_count,
                 (size_t)BPTR_PTR_SIZE * (new_n->key_count + 1));
 
@@ -803,7 +803,7 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
        }
       else if (new_elem_idx > node->key_count)
        {
-         char *kdst = new_n->keys, *vdst = bptr_brch_vali(self, new_n, char);
+         char *kdst = new_n->keys, *vdst = bptr_brch_vals(self, new_n, char);
          size_t cnt, cnt_b, offset, offset_b;
 
          if (_node_promote(self, parent_n, new_n,
@@ -821,7 +821,7 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
          offset_b = offset * BPTR_PTR_SIZE;
          // cnt_val = (nei + 1) - (okc + 1) = cnt_key + 1
          cnt_b = ++cnt * BPTR_PTR_SIZE;
-         memcpy(vdst, bptr_brch_vali(self, node, char) + offset_b, cnt_b);
+         memcpy(vdst, bptr_brch_vals(self, node, char) + offset_b, cnt_b);
          vdst += cnt_b;
 
          // New elem
@@ -842,7 +842,7 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
          cnt = max_sz - new_elem_idx;
          offset_b = offset * BPTR_PTR_SIZE;
          cnt_b = cnt * BPTR_PTR_SIZE;
-         memcpy(vdst, bptr_brch_vali(self, node, char) + offset_b, cnt_b);
+         memcpy(vdst, bptr_brch_vals(self, node, char) + offset_b, cnt_b);
        }
       else
        { // new_elem_idx == okc
@@ -852,10 +852,10 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
                 (char*)node->keys + new_elem_idx * self->key_size,
                 (size_t)self->key_size * new_n->key_count);
 
-         memcpy(bptr_brch_vali(self, new_n, void), val, BPTR_PTR_SIZE);
+         memcpy(bptr_brch_vals(self, new_n, void), val, BPTR_PTR_SIZE);
          // nei_v = nei_k + 1
-         memcpy(bptr_brch_vali(self, new_n, char) + BPTR_PTR_SIZE,
-                bptr_brch_vali(self, node, char)
+         memcpy(bptr_brch_vals(self, new_n, char) + BPTR_PTR_SIZE,
+                bptr_brch_vals(self, node, char)
                    + (new_elem_idx + 1) * BPTR_PTR_SIZE,
                 (size_t)BPTR_PTR_SIZE * new_n->key_count);
        }
