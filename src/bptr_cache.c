@@ -12,8 +12,8 @@
 #define CACHE_NODEI(cache, i) \
    ((struct bptr_node *)((char*)(cache)->nodes + (i) * (cache)->node_stride))
 
-#define CACHE_NODEI_OF(cache, node_p) \
-   (((char*)(node_p) - (char*)(cache)->nodes) / (cache)->node_stride)
+#define CACHE_NODEI_OF(cache, node_p) ((uint64_t) \
+   ((size_t)((char*)(node_p) - (char*)(cache)->nodes) / (cache)->node_stride))
 /*---------------------------- Private Macros END ----------------------------*/
 
 
@@ -153,7 +153,7 @@ int bptr_cache_deinit(struct bptr *self)
 
    if (cache == NULL) return BPTR_E_ITRNL_STATE;
 
-   for (size_t i = 0; i < cache->pool_cap; i++)
+   for (uint64_t i = 0; i < cache->pool_cap; i++)
     {
       if (cache->pool[i].refcnt == 0 || !CACHE_NODEI(cache, i)->is_dirty)
          continue;
@@ -291,7 +291,7 @@ EVICT_ERR:      _set_errno(BPTR_E_CACHE_FULL);
 void bptr_cache_release(struct bptr *self, struct bptr_node *node)
 {
    struct bptr_cache *cache = self->cache;
-   size_t pool_idx = CACHE_NODEI_OF(cache, node);
+   uint64_t pool_idx = CACHE_NODEI_OF(cache, node);
 
    if (--cache->pool[pool_idx].refcnt == 1)
       evict_push(cache, pool_idx);
@@ -301,7 +301,7 @@ void bptr_cache_release(struct bptr *self, struct bptr_node *node)
 void bptr_cache_reclaim(struct bptr *self, struct bptr_node *node)
 {
    struct bptr_cache *cache = self->cache;
-   size_t pool_idx = CACHE_NODEI_OF(cache, node);
+   uint64_t pool_idx = CACHE_NODEI_OF(cache, node);
 
    cache->pool[pool_idx].refcnt = 0;
    pool_free_push(cache, pool_idx);
