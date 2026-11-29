@@ -101,7 +101,7 @@ struct bptr *bptr_load(const char *filename, uint64_t cache_capacity,
    if (self == NULL) goto BPTR_MALLOC_ERR;
 
    if (bptr_io_fload(self, filename)) goto FLOAD_ERR;
-   _bptr_node_md_set(self);
+   if (_bptr_node_md_set(self)) goto NODE_MD_SET_ERR;
    self->compare = compare;
 
    if ((err_code = bptr_cache_init(self, cache_capacity))) goto CACHE_INIT_ERR;
@@ -112,7 +112,7 @@ struct bptr *bptr_load(const char *filename, uint64_t cache_capacity,
    //TODO: deinit Error handle
    bptr_cache_deinit(self);
 CACHE_INIT_ERR:      _set_errno(err_code);
-INVALID_FANOUT_ERR:  _set_errno(BPTR_E_FN_INPUT);
+NODE_MD_SET_ERR:     _set_errno(BPTR_E_ITRNL_STATE);
    bptr_io_fclose(self);
 FLOAD_ERR:           _set_errno(BPTR_E_FACCESS);
    free(self);
