@@ -72,7 +72,6 @@ int bptr_cache_init(struct bptr *self, uint64_t pool_cap)
 {
    _Bool has_set_err = 0;
    struct bptr_cache *cache;
-   size_t pool_sz;
 
    // Necessary. the result of clz is undefined if input is 0.
    // Or, if msb is set, no valid value represented in uint64_t can contain it
@@ -122,7 +121,7 @@ int bptr_cache_init(struct bptr *self, uint64_t pool_cap)
    if (cache->nodes == NULL) goto NODES_MALLOC_ERR;
    // Both pool and ht are 0 initialized.
    // cache->ht[i].node_idx == 0 : Empty
-   // GET_POOL_EN(cache, i)->refcnt == 0 : EMPTY
+   // (cache->pool[i].refcnt == 0 : EMPTY
 
    cache->pool_sz = 0;
    cache->pool_free = 0;
@@ -248,7 +247,6 @@ struct bptr_node *bptr_cache_alloc(struct bptr *self, bptr_node_t node_idx)
    struct cache_pool_entry *pool_en;
    struct bptr_node *node;
    uint64_t pool_idx;
-   int fn_err;
 
    pool_idx = pool_free_pop(cache);
    if (pool_idx == cache->pool_cap)  // No Free Slot
