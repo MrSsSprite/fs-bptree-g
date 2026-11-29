@@ -21,13 +21,13 @@
 #define bptr_leaf_vali(self, node, i) \
    ((char*)(node) + (self)->node_md[1].vals_off \
     + (size_t)(i) * (self)->value_size)
-#define bptr_brch_vali(self, node, T) \
+#define bptr_brch_vals(self, node, T) \
    ((T*)((char*)(node) + (self)->node_md[0].vals_off))
 
 #define _node_brch_vals_get(self, node, idx) \
    ((self)->is_lite \
-       ? bptr_brch_vali((self), (node), BPTR_LITE_PTR_TYPE)[(idx)] \
-       : bptr_brch_vali((self), (node), BPTR_NORM_PTR_TYPE)[(idx)])
+       ? bptr_brch_vals((self), (node), BPTR_LITE_PTR_TYPE)[(idx)] \
+       : bptr_brch_vals((self), (node), BPTR_NORM_PTR_TYPE)[(idx)])
 
 #define _node_val_cnt(node) \
    ((node)->level == 0 ? (node)->key_count : (node)->key_count + 1)
