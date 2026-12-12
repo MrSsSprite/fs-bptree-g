@@ -77,7 +77,7 @@ void bptr_node_marshal(struct bptr *self, struct bptr_node *node);
  * @param[in,out] self  bptr obj.
  * @param[out]    node  node obj. to hold the deserialized data
  *
- * @node       Deserialization should be a more accurate name, but unmarshal is
+ * @note       Deserialization should be a more accurate name, but unmarshal is
  *             adopted as it's shorter.
  */
 static inline
