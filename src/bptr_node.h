@@ -234,4 +234,11 @@ int _bptr_node_md_set(struct bptr *self)
 /*--------------------------- Public Functions END ---------------------------*/
 
 
+/*------------------------------ Static Asserts ------------------------------*/
+_Static_assert(offsetof(struct bptr_node, level) == 0,
+               "level member has to be at the beginning to distinguish leaf "
+               "and internal nodes");
+/*---------------------------- Static Asserts END ----------------------------*/
+
+
 #endif
