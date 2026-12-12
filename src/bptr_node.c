@@ -965,5 +965,5 @@ int _node_drop(struct bptr *self, struct bptr_node *node)
 /*------------------------------ Static Asserts ------------------------------*/
 _Static_assert(_Alignof(struct bptr_node) <= _Alignof(max_align_t),
                "_Alignof(struct bptr_node) > _Alignof(max_align_t); malloc only"
-               " guarantee `max_align_t` alignment");
+               " guarantees `max_align_t` alignment");
 /*---------------------------- Static Asserts END ----------------------------*/

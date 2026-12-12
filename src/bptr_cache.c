@@ -121,7 +121,7 @@ int bptr_cache_init(struct bptr *self, uint64_t pool_cap)
    if (cache->nodes == NULL) goto NODES_MALLOC_ERR;
    // Both pool and ht are 0 initialized.
    // cache->ht[i].node_idx == 0 : Empty
-   // (cache->pool[i].refcnt == 0 : EMPTY
+   // cache->pool[i].refcnt == 0 : EMPTY
 
    cache->pool_sz = 0;
    cache->pool_free = 0;
