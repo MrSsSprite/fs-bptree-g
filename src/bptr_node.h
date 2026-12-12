@@ -215,7 +215,7 @@ int _bptr_node_md_set(struct bptr *self)
               + ((size_t)(self->node_md[0].up - 1) * self->key_size);
    alignment = self->is_lite ? _Alignof(BPTR_LITE_PTR_TYPE)
                              : _Alignof(BPTR_NORM_PTR_TYPE);
-   self->node_md[0].vals_off = (keys_end + (alignment - 1)) & ~(alignment - 1);
+   self->node_md[0].vals_off = _bptr_util_bfsz_rdup(keys_end, alignment);
    /* should be B/(K + V) + 1; +1 is detained so that B/(K+V) can be used for
     * temporary storage.
     */
@@ -226,8 +226,8 @@ int _bptr_node_md_set(struct bptr *self)
 
    keys_end = offsetof(struct bptr_node, keys)
               + ((size_t)(self->node_md[1].up - 1) * self->key_size);
-   alignment = _Alignof(max_align_t);
-   self->node_md[1].vals_off = (keys_end + (alignment - 1)) & ~(alignment - 1);
+   self->node_md[1].vals_off =
+      _bptr_util_bfsz_rdup(keys_end, _Alignof(max_align_t));
 
    return 0;
 }
