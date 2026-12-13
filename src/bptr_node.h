@@ -46,7 +46,7 @@ struct bptr_node
    _Bool is_dirty;
    bptr_node_t node_idx;   // node index in block size; 0 if not yet in file
    uint32_t key_count, checksum;
-   bptr_node_t parent, prev, next;
+   bptr_node_t parent, next;
    _Alignas(max_align_t) char keys[];
 };
 /*---------------------------- Public Structs END ----------------------------*/

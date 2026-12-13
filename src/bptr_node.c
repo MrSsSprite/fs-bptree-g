@@ -438,7 +438,6 @@ void bptr_node_marshal(struct bptr *self, struct bptr_node *node)
 #define _WRITE_FIELDS(type) do { \
       iter_tc_write(buf_it, node->parent, type); \
       iter_tc_write(buf_it, node->next, type); \
-      iter_tc_write(buf_it, node->prev, type); \
 } while (0)
    if (self->is_lite)   _WRITE_FIELDS(BPTR_LITE_PTR_TYPE);
    else                 _WRITE_FIELDS(BPTR_NORM_PTR_TYPE);
@@ -463,7 +462,6 @@ void bptr_node_unmarshal(struct bptr *self, struct bptr_node *node)
 #define _READ_FIELDS(type) do { \
       iter_tc_read(buf_it, node->parent, type); \
       iter_tc_read(buf_it, node->next, type); \
-      iter_tc_read(buf_it, node->prev, type); \
 } while (0)
    if (self->is_lite)   _READ_FIELDS(uint32_t);
    else                 _READ_FIELDS(uint64_t);
@@ -658,7 +656,7 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
 
       has_new_parent = 1;
       // node was root as it has no parent
-      parent_n->prev = parent_n->next = 0;
+      parent_n->next = 0;
       // add orig. node into child list of parent_n in advance
       _node_child_insert(self, parent_n, node->node_idx, 0);
       node->parent = parent_n->node_idx;
@@ -679,19 +677,8 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
    /*}-------------------- Pre-work: Init new empty node ---------------------*/
 
    /*{--------------------- Pre-Work: Update prev, next ----------------------*/
-   // update new_n->next->prev
-   if (node->next)
-    {
-      next_n = bptr_node_fetch(self, node->next);
-      if (next_n == NULL) goto NEXT_N_UPDATE_ERROR;
-      next_n->prev = new_n->node_idx;
-      next_n->is_dirty = 1;
-      bptr_node_unload(self, next_n);
-    }
-
    new_n->next = node->next;
    new_n->is_dirty = 1;
-   new_n->prev = node->node_idx;
    node->next = new_n->node_idx;
    node->is_dirty = 1;
    /*}--------------------- Pre-Work: Update prev, next ----------------------*/
@@ -895,15 +882,6 @@ PAR_SPLIT_ERR:       has_set_err = 1;
    if (node->level == 0) self->record_cnt--;
    node->key_count = max_sz;
    node->next = new_n->next;
-   if (node->next != 0)
-    {
-      next_n = bptr_node_fetch(self, node->next);
-      if (next_n)
-       { next_n->prev = node->node_idx; bptr_node_unload(self, next_n); }
-      else  // fatal error
-         exit(bptr_errno); // bptr_node_fetch sets `bptr_errno'
-    }
-NEXT_N_UPDATE_ERROR: has_set_err = 1;
    _node_drop(self, new_n);
 NEW_N_MALLOC_ERR:    has_set_err = 1;
    if (has_new_parent)

@@ -158,7 +158,7 @@ int bptr_insert(struct bptr *self, const void *key, const void *value)
       was_empty = 1;
       find_res.node = bptr_node_new(self, 0);
       if (find_res.node == NULL) goto NODE_NEW_ERR;
-      find_res.node->prev = find_res.node->next = 0;
+      find_res.node->next = 0;
       find_res.idx = 0;
       self->root_idx = find_res.node->node_idx;
       self->node_cnt++;
