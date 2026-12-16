@@ -635,7 +635,7 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
    // TODO: replace error codes magic # with manifest constant
    struct bptr_node *new_n, *parent_n, *next_n;
    _Bool has_new_parent;
-   uint_fast32_t max_sz = self->node_md[node->level == 0].up - 1;
+   const uint_fast32_t max_sz = self->node_md[node->level == 0].up - 1;
    bptr_node_ki_t new_elem_idx, new_i;
    bptr_node_t ret;
 
