@@ -741,13 +741,19 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
           {
             BPTR_LITE_PTR_TYPE n_idx = new_n->node_idx;
             if (bptr_node_split(self, parent_n, new_n->keys, &n_idx) == 0)
-               goto PAR_SPLIT_ERR;
+             {
+               if (new_elem_idx < node->key_count) goto PAR_SPLIT_ERR_NODE_MOD;
+               else                                goto PAR_SPLIT_ERR;
+             }
           }
          else
           {
             BPTR_NORM_PTR_TYPE n_idx = new_n->node_idx;
             if (bptr_node_split(self, parent_n, new_n->keys, &n_idx) == 0)
-               goto PAR_SPLIT_ERR;
+             {
+               if (new_elem_idx < node->key_count) goto PAR_SPLIT_ERR_NODE_MOD;
+               else                                goto PAR_SPLIT_ERR;
+             }
           }
        }
       else
@@ -767,6 +773,10 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
 
       if (new_elem_idx < node->key_count)
        {
+         if (_node_promote(self, parent_n, new_n,
+               (char*)node->keys + self->key_size * (node->key_count - 1)))
+            goto PAR_SPLIT_ERR;
+
          memcpy(new_n->keys,
                 (char*)node->keys + self->key_size * node->key_count,
                 (size_t)self->key_size * new_n->key_count);
@@ -778,10 +788,6 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
                 bptr_brch_vals(self, node, char)
                    + BPTR_PTR_SIZE * node->key_count,
                 (size_t)BPTR_PTR_SIZE * (new_n->key_count + 1));
-
-         if (_node_promote(self, parent_n, new_n,
-               (char*)node->keys + self->key_size * (node->key_count - 1)))
-            goto PAR_SPLIT_ERR;
 
          node->key_count--;
          _node_key_insert(self, node, key, new_elem_idx);
@@ -867,6 +873,15 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
    return ret;
 
 /*--------------------------- Error Handling Zone ----------------------------*/
+PAR_SPLIT_ERR_NODE_MOD: ///< Node modified before split
+   _node_key_erase(self, node, new_elem_idx);
+   _node_val_erase(self, node, new_elem_idx);
+   memcpy(node->keys + (node->key_count - 1) * self->key_size,
+          new_n->keys, self->key_size);
+   memcpy(bptr_leaf_vali(self, node, node->key_count - 1),
+          bptr_leaf_vali(self, new_n, 0), self->value_size);
+   goto PAR_SPLIT_ERR;
+
 // restore back to the state before fn call on error
 CHILD_N_UPDATE_ERR:  has_set_err = 1;
    // children point back to old node
