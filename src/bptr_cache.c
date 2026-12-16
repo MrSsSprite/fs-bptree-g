@@ -271,6 +271,7 @@ struct bptr_node *bptr_cache_alloc(struct bptr *self, bptr_node_t node_idx)
 
    pool_en->refcnt = 2;
    ht_insert(cache, node_idx, pool_idx);
+   node->node_idx = node_idx;
    return node;
 
    /*-------------------------- Error Handling Area --------------------------*/
@@ -303,6 +304,7 @@ void bptr_cache_reclaim(struct bptr *self, struct bptr_node *node)
 
    cache->pool[pool_idx].refcnt = 0;
    pool_free_push(cache, pool_idx);
+   ht_delete(cache, node->node_idx);
 }
 /*--------------------------- Public Functions END ---------------------------*/
 

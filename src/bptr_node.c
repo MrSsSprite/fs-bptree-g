@@ -323,7 +323,6 @@ struct bptr_node *bptr_node_new
    node->is_dirty = 1;
    node->key_count = 0;
    node->parent = parent;
-   node->node_idx = file_slot;
 
    return node;
 
