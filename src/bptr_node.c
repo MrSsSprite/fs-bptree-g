@@ -883,7 +883,9 @@ PAR_SPLIT_ERR_NODE_MOD: ///< Node modified before split
    goto PAR_SPLIT_ERR;
 
 // restore back to the state before fn call on error
+// Only enters from brch node case
 CHILD_N_UPDATE_ERR:  has_set_err = 1;
+   int _tmp_errno = bptr_errno;
    // children point back to old node
    while (new_i--)
     {
@@ -891,8 +893,24 @@ CHILD_N_UPDATE_ERR:  has_set_err = 1;
          bptr_node_fetch(self, _node_brch_vals_get(self, new_n, new_i));
       if (child_n == NULL) exit(bptr_errno); // fatal error
       child_n->parent = node->node_idx;
+      child_n->is_dirty = 1;
       bptr_node_unload(self, child_n);
     }
+   bptr_errno = _tmp_errno;
+   bptr_node_ki_t par_ckidx;
+   bptr_node_key_search(self, parent_n, node->keys, &par_ckidx);
+   if (new_elem_idx < node->key_count)
+    {
+      _node_key_erase(self, node, new_elem_idx);
+      _node_val_erase(self, node, new_elem_idx + 1);
+      memcpy(node->keys + (node->key_count - 1) * self->key_size,
+             parent_n->keys + par_ckidx * self->key_size, self->key_size);
+      memcpy(bptr_node_vals(self, node) + node->key_count * BPTR_PTR_SIZE,
+             bptr_node_vals(self, new_n), BPTR_PTR_SIZE);
+    }
+   _node_key_erase(self, parent_n, par_ckidx);
+   _node_val_erase(self, parent_n, par_ckidx + 1);
+   parent_n->key_count--;
 PAR_SPLIT_ERR:       has_set_err = 1;
    if (node->level == 0) self->record_cnt--;
    node->key_count = max_sz;
