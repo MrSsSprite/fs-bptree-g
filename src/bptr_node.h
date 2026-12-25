@@ -31,6 +31,8 @@
 
 #define _node_val_cnt(node) \
    ((node)->level == 0 ? (node)->key_count : (node)->key_count + 1)
+
+#define bptr_node_is_leaf(node) ((uint16_t)(node) == 0)
 /*---------------------------- Public Macros END -----------------------------*/
 
 
