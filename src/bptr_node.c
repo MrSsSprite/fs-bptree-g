@@ -48,14 +48,14 @@
 } while (0)
 
 #define _node_val_size(self, node) \
-   ((node)->is_leaf ? (self)->value_size : \
-                      ((self)->is_lite ? BPTR_LITE_PTR_BYTE : \
-                                         BPTR_NORM_PTR_BYTE))
+   ((node)->level == 0 ? (self)->value_size \
+                       : ((self)->is_lite ? BPTR_LITE_PTR_BYTE \
+                                          : BPTR_NORM_PTR_BYTE))
 #define _node_val_arr_size(self, node) \
-   ((node)->is_leaf ? \
-      (self)->value_size * (node)->key_count : \
-      ((self)->is_lite ? BPTR_LITE_PTR_BYTE : BPTR_NORM_PTR_BYTE) * \
-         ((node)->key_count + 1))
+   ((node)->level == 0 \
+    ? (self)->value_size * (node)->key_count \
+    : ((self)->is_lite ? BPTR_LITE_PTR_BYTE : BPTR_NORM_PTR_BYTE) \
+      * ((node)->key_count + 1))
 /*---------------------------- Private Macro END -----------------------------*/
 
 
@@ -72,16 +72,12 @@
 static inline
 void bptr_node_marshal(struct bptr *self, struct bptr_node *node);
 /**
- * @brief   Serialize node data from self->fbuf to node struct.
+ * @brief   Deserialize node data from self->fbuf to node struct.
  *
  * @param[in,out] self  bptr obj.
  * @param[out]    node  node obj. to hold the deserialized data
  *
- * @warning    This function allocates memory for node->keys and node->vals;
- *             thence, these two members should not have exclusive ownership
- *             on anything before a call to this function as their value will
- *             be overwritten.
- * @node       Serialization should be a more accurate name, but marshal is
+ * @note       Deserialization should be a more accurate name, but unmarshal is
  *             adopted as it's shorter.
  */
 static inline
@@ -141,7 +137,7 @@ void _node_key_insert(struct bptr *self, struct bptr_node *node,
  *
  * @param[in]     self  @c bptr object.
  * @param[in,out] node  node
- * @param[in]     val   value of val to be copied into @c node->vals
+ * @param[in]     val   value of val to be copied into @c node .
  * @param[in]     idx   index at which the val is inserted
  *
  * @warning It's caller's responsibility to check it's valid to insert into the
@@ -174,7 +170,7 @@ static inline
 void _node_key_erase(struct bptr *self, struct bptr_node *node,
                      uint_fast32_t idx);
 /**
- * @brief   Erase a val from @c node->vals
+ * @brief   Erase a val from @c node
  *
  * @param[in]     self  @c bptr object.
  * @param[in,out] node  node
@@ -240,7 +236,7 @@ int _node_drop(struct bptr *self, struct bptr_node *node);
  * the leftmost child.
  *
  * **Leaf-split specifics.**
- * The new node receives @c leaf.up / 2 keys (the higher half), while the
+ * The new node receives @c node_md[1].up / 2 keys (the higher half), while the
  * original node keeps the lower half.  After the data are moved, the first
  * key of the new node is used as the separator and is promoted into the
  * parent together with the new node's pointer.  @c self->record_cnt is
@@ -277,7 +273,7 @@ int _node_drop(struct bptr *self, struct bptr_node *node);
  *               where applicable.
  *
  * @pre  @p node must be at maximum capacity (@c node->key_count equals
- *       the applicable @c node_bound up bound minus one).  Calling this
+ *       the applicable @c node_md up bound minus one).  Calling this
  *       function on a non-full node sets @c bptr_errno to
  *       @c BPTR_E_FN_INPUT and returns 0.
  * @pre  @p key must not already exist in @p node ; a duplicate key causes
@@ -324,21 +320,9 @@ struct bptr_node *bptr_node_new
       node->level = self->height++;
 
    node->flags = BPTR_NODE_FLAG_VALID;
-   if (node->level == 0)
-    {
-      node->flags |= BPTR_NODE_FLAG_LEAF;
-      node->is_leaf = 1;
-      node->vals = node->keys + (self->node_bound.leaf.up - 1) * self->key_size;
-    }
-   else
-    {
-      node->is_leaf = 0;
-      node->vals = node->keys + (self->node_bound.brch.up - 1) * self->key_size;
-    }
    node->is_dirty = 1;
    node->key_count = 0;
    node->parent = parent;
-   node->node_idx = file_slot;
 
    return node;
 
@@ -412,7 +396,7 @@ int bptr_node_insert
   const void *key, const void *value)
 {
    // node full
-   if (node->key_count + 1 == self->node_bound.leaf.up)
+   if (node->key_count + 1 == self->node_md[1].up)
     {
       if (bptr_node_split(self, node, key, value) == 0)
          return bptr_errno;   // split should set bptr_errno
@@ -453,7 +437,6 @@ void bptr_node_marshal(struct bptr *self, struct bptr_node *node)
 #define _WRITE_FIELDS(type) do { \
       iter_tc_write(buf_it, node->parent, type); \
       iter_tc_write(buf_it, node->next, type); \
-      iter_tc_write(buf_it, node->prev, type); \
 } while (0)
    if (self->is_lite)   _WRITE_FIELDS(BPTR_LITE_PTR_TYPE);
    else                 _WRITE_FIELDS(BPTR_NORM_PTR_TYPE);
@@ -462,7 +445,7 @@ void bptr_node_marshal(struct bptr *self, struct bptr_node *node)
 
    iter_write(buf_it, node->keys,
              self->key_size * node->key_count);
-   iter_write(buf_it, node->vals, _node_val_arr_size(self, node));
+   iter_write(buf_it, bptr_node_vals(self, node), _node_val_arr_size(self, node));
 }
 
 
@@ -478,27 +461,16 @@ void bptr_node_unmarshal(struct bptr *self, struct bptr_node *node)
 #define _READ_FIELDS(type) do { \
       iter_tc_read(buf_it, node->parent, type); \
       iter_tc_read(buf_it, node->next, type); \
-      iter_tc_read(buf_it, node->prev, type); \
 } while (0)
    if (self->is_lite)   _READ_FIELDS(uint32_t);
    else                 _READ_FIELDS(uint64_t);
 #undef _READ_FIELDS
    buf_it = (char*)self->fbuf + BPTR_NODE_METADATA_BYTE;
 
-   if (node->level == 0)
-    {
-      node->is_leaf = 1;
-      node->vals = node->keys + (self->node_bound.leaf.up - 1) * self->key_size;
-    }
-   else
-    {
-      node->is_leaf = 0;
-      node->vals = node->keys + (self->node_bound.brch.up - 1) * self->key_size;
-    }
    node->is_dirty = 0;
    iter_read(buf_it, node->keys,
             self->key_size * node->key_count);
-   iter_read(buf_it, node->vals, _node_val_arr_size(self, node));
+   iter_read(buf_it, bptr_node_vals(self, node), _node_val_arr_size(self, node));
 }
 
 BPTR_STATIC
@@ -576,8 +548,7 @@ void _node_key_insert(struct bptr *self, struct bptr_node *node,
 {
    uint_fast32_t idx_plus1 = idx + 1,
                  /* up is max_SIZE + 1; max_INDEX is max_SIZE - 1 */
-                 ed = (node->is_leaf ? self->node_bound.leaf.up :
-                                       self->node_bound.brch.up) - 1;
+                 ed = self->node_md[node->level == 0].up - 1;
    char *tar_p = (char*)node->keys + idx * self->key_size;
 
    // insert idx is not last element
@@ -597,10 +568,9 @@ void _node_val_insert(struct bptr *self, struct bptr_node *node,
    uint_fast32_t idx_plus1 = idx + 1,
                  /* up is max_SIZE + 1; max_INDEX is max_SIZE - 1
                   * leaf: val_cnt == key_cnt; branch: val_cnt == key_cnt + 1 */
-                 ed = (node->is_leaf ? self->node_bound.leaf.up :
-                                       self->node_bound.brch.up + 1) - 1;
+                 ed = self->node_md[node->level == 0].up - (node->level == 0);
    uint_fast16_t val_sz = _node_val_size(self, node);
-   char *tar_p = (char*)node->vals + idx * val_sz;
+   char *tar_p = bptr_node_vals(self, node) + idx * val_sz;
 
    // insert idx is not last element
    if (idx_plus1 != ed)
@@ -650,9 +620,27 @@ void _node_val_erase(struct bptr *self, struct bptr_node *node,
                  val_cnt = _node_val_cnt(node),
                  val_size = _node_val_size(self, node);
 
-   memmove(node->vals + idx * val_size,
-           node->vals + idx_plus1 * val_size,
+   memmove(bptr_node_vals(self, node) + idx * val_size,
+           bptr_node_vals(self, node) + idx_plus1 * val_size,
            (val_cnt - idx_plus1) * val_size);
+}
+
+
+static inline
+int _node_split_update_children(struct bptr *self, struct bptr_node *new_n,
+                                bptr_node_ki_t *new_i)
+{
+   for (*new_i = 0; *new_i <= new_n->key_count; ++*new_i)
+    {
+      struct bptr_node *child_n =
+         bptr_node_fetch(self, _node_brch_vals_get(self, new_n, *new_i));
+      if (child_n == NULL) return 1;
+      child_n->parent = new_n->node_idx;
+      child_n->is_dirty = 1;
+      bptr_node_unload(self, child_n);
+    }
+
+   return 0;
 }
 
 
@@ -662,10 +650,9 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
 {
    _Bool has_set_err = 0;
    // TODO: replace error codes magic # with manifest constant
-   struct bptr_node *new_n, *parent_n, *next_n;
+   struct bptr_node *new_n, *parent_n;
    _Bool has_new_parent;
-   uint_fast32_t max_sz = (node->is_leaf ? self->node_bound.leaf.up :
-                                           self->node_bound.brch.up) - 1;
+   const uint_fast32_t max_sz = self->node_md[node->level == 0].up - 1;
    bptr_node_ki_t new_elem_idx, new_i;
    bptr_node_t ret;
 
@@ -686,8 +673,8 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
 
       has_new_parent = 1;
       // node was root as it has no parent
-      parent_n->prev = parent_n->next = 0;
-      // add orig. node into parent_n->vals in advance
+      parent_n->next = 0;
+      // add orig. node into child list of parent_n in advance
       _node_child_insert(self, parent_n, node->node_idx, 0);
       node->parent = parent_n->node_idx;
       self->root_idx = parent_n->node_idx;
@@ -707,30 +694,19 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
    /*}-------------------- Pre-work: Init new empty node ---------------------*/
 
    /*{--------------------- Pre-Work: Update prev, next ----------------------*/
-   // update new_n->next->prev
-   if (node->next)
-    {
-      next_n = bptr_node_fetch(self, node->next);
-      if (next_n == NULL) goto NEXT_N_UPDATE_ERROR;
-      next_n->prev = new_n->node_idx;
-      next_n->is_dirty = 1;
-      bptr_node_unload(self, next_n);
-    }
-
    new_n->next = node->next;
    new_n->is_dirty = 1;
-   new_n->prev = node->node_idx;
    node->next = new_n->node_idx;
    node->is_dirty = 1;
    /*}--------------------- Pre-Work: Update prev, next ----------------------*/
 
    /*{------------------------ Main-Work: Split node -------------------------*/
-   if (node->is_leaf)
+   if (node->level == 0)
     {
       // new node gets up_bound / 2 keys; orig node retains other
-      new_n->key_count = self->node_bound.leaf.up / 2;
+      new_n->key_count = self->node_md[1].up / 2;
       // total # of elem == up because one new elem is adding in
-      node->key_count = self->node_bound.leaf.up - new_n->key_count;
+      node->key_count = self->node_md[1].up - new_n->key_count;
       self->record_cnt++;
 
       // move elems to new node
@@ -741,8 +717,8 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
          memcpy(new_n->keys,
                 (char*)node->keys + self->key_size * (node->key_count - 1),
                 (size_t)self->key_size * new_n->key_count);
-         memcpy(new_n->vals,
-                (char*)node->vals + self->value_size * (node->key_count - 1),
+         memcpy(bptr_leaf_vali(self, new_n, 0),
+                bptr_leaf_vali(self, node, node->key_count - 1),
                 (size_t)self->value_size * new_n->key_count);
 
          node->key_count--;
@@ -757,38 +733,44 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
          memcpy(new_n->keys,
                 (char*)node->keys + self->key_size * node->key_count,
                 (size_t)self->key_size * cnt);
-         memcpy(new_n->vals,
-                (char*)node->vals + self->value_size * node->key_count,
+         memcpy(bptr_leaf_vali(self, new_n, 0),
+                bptr_leaf_vali(self, node, node->key_count),
                 (size_t)self->value_size * cnt);
          // new elem
          memcpy((char*)new_n->keys + self->key_size * cnt,
                 key, self->key_size);
-         memcpy((char*)new_n->vals + self->value_size * cnt,
+         memcpy(bptr_leaf_vali(self, new_n, cnt),
                 val, self->value_size);
          cnt++;
          // after new elem
          memcpy((char*)new_n->keys + self->key_size * cnt,
                 (char*)node->keys + self->key_size * new_elem_idx,
                 (size_t)self->key_size * (max_sz - new_elem_idx));
-         memcpy((char*)new_n->vals + self->value_size * cnt,
-                (char*)node->vals + self->value_size * new_elem_idx,
+         memcpy(bptr_leaf_vali(self, new_n, cnt),
+                bptr_leaf_vali(self, node, new_elem_idx),
                 (size_t)self->value_size * (max_sz - new_elem_idx));
        }
 
       // Update parent
-      if (parent_n->key_count == self->node_bound.brch.up - 1)
+      if (parent_n->key_count == self->node_md[0].up - 1)
        { // Split parent if it's already full
          if (self->is_lite)
           {
             BPTR_LITE_PTR_TYPE n_idx = new_n->node_idx;
             if (bptr_node_split(self, parent_n, new_n->keys, &n_idx) == 0)
-               goto PAR_SPLIT_ERR;
+             {
+               if (new_elem_idx < node->key_count) goto LEAF_PAR_SP_ERR_MOD;
+               else                                goto LEAF_PAR_SP_ERR;
+             }
           }
          else
           {
             BPTR_NORM_PTR_TYPE n_idx = new_n->node_idx;
             if (bptr_node_split(self, parent_n, new_n->keys, &n_idx) == 0)
-               goto PAR_SPLIT_ERR;
+             {
+               if (new_elem_idx < node->key_count) goto LEAF_PAR_SP_ERR_MOD;
+               else                                goto LEAF_PAR_SP_ERR;
+             }
           }
        }
       else
@@ -803,8 +785,8 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
     }
    else  // internal node
     {
-      node->key_count = self->node_bound.brch.up / 2;
-      new_n->key_count = self->node_bound.brch.up - node->key_count - 1;
+      node->key_count = self->node_md[0].up / 2;
+      new_n->key_count = self->node_md[0].up - node->key_count - 1;
 
       if (new_elem_idx < node->key_count)
        {
@@ -815,13 +797,18 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
          // nvc = new_key_cnt + 1 = (up - old_key_cnt - 1) + 1 = up - okc
          // => okc = up - nvc
          // cp okc, nvc
-         memcpy(new_n->vals,
-                (char*)node->vals + BPTR_PTR_SIZE * node->key_count,
+         memcpy(bptr_brch_vals(self, new_n, void),
+                bptr_brch_vals(self, node, char)
+                   + BPTR_PTR_SIZE * node->key_count,
                 (size_t)BPTR_PTR_SIZE * (new_n->key_count + 1));
+
+         // update parent member of children that are reassigned to new_n
+         if (_node_split_update_children(self, new_n, &new_i))
+            goto CHILD_N_UPDATE_ERR;
 
          if (_node_promote(self, parent_n, new_n,
                (char*)node->keys + self->key_size * (node->key_count - 1)))
-            goto PAR_SPLIT_ERR;
+            goto BRCH_PAR_SP_ERR;
 
          node->key_count--;
          _node_key_insert(self, node, key, new_elem_idx);
@@ -830,12 +817,8 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
        }
       else if (new_elem_idx > node->key_count)
        {
-         char *kdst = new_n->keys, *vdst = new_n->vals;
+         char *kdst = new_n->keys, *vdst = bptr_brch_vals(self, new_n, char);
          size_t cnt, cnt_b, offset, offset_b;
-
-         if (_node_promote(self, parent_n, new_n,
-               (char*)node->keys + self->key_size * node->key_count))
-            goto PAR_SPLIT_ERR;
 
          // Before new elem
          offset = node->key_count + 1;
@@ -848,7 +831,7 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
          offset_b = offset * BPTR_PTR_SIZE;
          // cnt_val = (nei + 1) - (okc + 1) = cnt_key + 1
          cnt_b = ++cnt * BPTR_PTR_SIZE;
-         memcpy(vdst, (char*)node->vals + offset_b, cnt_b);
+         memcpy(vdst, bptr_brch_vals(self, node, char) + offset_b, cnt_b);
          vdst += cnt_b;
 
          // New elem
@@ -869,32 +852,34 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
          cnt = max_sz - new_elem_idx;
          offset_b = offset * BPTR_PTR_SIZE;
          cnt_b = cnt * BPTR_PTR_SIZE;
-         memcpy(vdst, (char*)node->vals + offset_b, cnt_b);
+         memcpy(vdst, bptr_brch_vals(self, node, char) + offset_b, cnt_b);
+
+         // update parent member of children that are reassigned to new_n
+         if (_node_split_update_children(self, new_n, &new_i))
+            goto CHILD_N_UPDATE_ERR;
+
+         if (_node_promote(self, parent_n, new_n,
+               (char*)node->keys + self->key_size * node->key_count))
+            goto BRCH_PAR_SP_ERR;
        }
       else
        { // new_elem_idx == okc
-         if (_node_promote(self, parent_n, new_n, key)) goto PAR_SPLIT_ERR;
-
          memcpy(new_n->keys,
                 (char*)node->keys + new_elem_idx * self->key_size,
                 (size_t)self->key_size * new_n->key_count);
 
-         memcpy(new_n->vals, val, BPTR_PTR_SIZE);
+         memcpy(bptr_brch_vals(self, new_n, void), val, BPTR_PTR_SIZE);
          // nei_v = nei_k + 1
-         memcpy((char*)new_n->vals + BPTR_PTR_SIZE,
-                (char*)node->vals + (new_elem_idx + 1) * BPTR_PTR_SIZE,
+         memcpy(bptr_brch_vals(self, new_n, char) + BPTR_PTR_SIZE,
+                bptr_brch_vals(self, node, char)
+                   + (new_elem_idx + 1) * BPTR_PTR_SIZE,
                 (size_t)BPTR_PTR_SIZE * new_n->key_count);
-       }
+         // update parent member of children that are reassigned to new_n
+         if (_node_split_update_children(self, new_n, &new_i))
+            goto CHILD_N_UPDATE_ERR;
 
-      // update parent member of children that are reassigned to new_n
-      for (new_i = 0; new_i <= new_n->key_count; new_i++)
-       {
-         struct bptr_node *child_n =
-            bptr_node_fetch(self, _node_brch_vals_get(self, new_n, new_i));
-         if (child_n == NULL) goto CHILD_N_UPDATE_ERR;
-         child_n->parent = new_n->node_idx;
-         child_n->is_dirty = 1;
-         bptr_node_unload(self, child_n);
+         if (_node_promote(self, parent_n, new_n, key))
+            goto BRCH_PAR_SP_ERR;
        }
     }
    /*}------------------------ Main-Work: Split node -------------------------*/
@@ -906,8 +891,20 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
    return ret;
 
 /*--------------------------- Error Handling Zone ----------------------------*/
+LEAF_PAR_SP_ERR_MOD: ///< Node modified before split
+   _node_key_erase(self, node, new_elem_idx);
+   _node_val_erase(self, node, new_elem_idx);
+   memcpy(node->keys + (node->key_count - 1) * self->key_size,
+          new_n->keys, self->key_size);
+   memcpy(bptr_leaf_vali(self, node, node->key_count - 1),
+          bptr_leaf_vali(self, new_n, 0), self->value_size);
+   goto LEAF_PAR_SP_ERR;
+
 // restore back to the state before fn call on error
+// Only enters from brch node case
+BRCH_PAR_SP_ERR:     has_set_err = 1;
 CHILD_N_UPDATE_ERR:  has_set_err = 1;
+   int _tmp_errno = bptr_errno;
    // children point back to old node
    while (new_i--)
     {
@@ -915,18 +912,15 @@ CHILD_N_UPDATE_ERR:  has_set_err = 1;
          bptr_node_fetch(self, _node_brch_vals_get(self, new_n, new_i));
       if (child_n == NULL) exit(bptr_errno); // fatal error
       child_n->parent = node->node_idx;
+      child_n->is_dirty = 1;
       bptr_node_unload(self, child_n);
     }
-PAR_SPLIT_ERR:       has_set_err = 1;
-   if (node->is_leaf) self->record_cnt--;
+   bptr_errno = _tmp_errno;
+
+LEAF_PAR_SP_ERR:       has_set_err = 1;
+   if (node->level == 0) self->record_cnt--;
    node->key_count = max_sz;
    node->next = new_n->next;
-   next_n = bptr_node_fetch(self, node->next);
-   if (next_n)
-    { next_n->prev = node->node_idx; bptr_node_unload(self, next_n); }
-   else  // fatal error
-      exit(bptr_errno); // bptr_node_fetch sets `bptr_errno'
-NEXT_N_UPDATE_ERROR: has_set_err = 1;
    _node_drop(self, new_n);
 NEW_N_MALLOC_ERR:    has_set_err = 1;
    if (has_new_parent)
@@ -949,7 +943,7 @@ static inline
 int _node_promote(struct bptr *self, struct bptr_node *par_n,
                   struct bptr_node *prm_n, const void *key)
 {
-   if (par_n->key_count == self->node_bound.brch.up - 1)
+   if (par_n->key_count == self->node_md[0].up - 1)
     {
 #define _node_prm_split_par(type) do \
 { \
@@ -986,3 +980,10 @@ int _node_drop(struct bptr *self, struct bptr_node *node)
    return err_code;
 }
 /*-------------------------- Private Functions END ---------------------------*/
+
+
+/*------------------------------ Static Asserts ------------------------------*/
+_Static_assert(_Alignof(struct bptr_node) <= _Alignof(max_align_t),
+               "_Alignof(struct bptr_node) > _Alignof(max_align_t); malloc only"
+               " guarantees `max_align_t` alignment");
+/*---------------------------- Static Asserts END ----------------------------*/
